@@ -1,0 +1,20 @@
+﻿root = true
+
+[*]
+charset = utf-8-bom
+end_of_line = crlf
+insert_final_newline = true
+trim_trailing_whitespace = false
+indent_style = tab
+indent_size = 4
+tab_width = 4
+max_line_length = off
+
+[*.{cpp,h,hpp,cc,hh,inl}]
+charset = utf-8-bom
+
+[*.md]
+charset = utf-8
+
+[*.{sln,vcxproj,props,targets}]
+charset = utf-8

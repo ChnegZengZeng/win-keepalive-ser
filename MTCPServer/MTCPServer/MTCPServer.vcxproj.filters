@@ -1,0 +1,162 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <Filter Include="源文件">
+      <UniqueIdentifier>{4FC737F1-C7A5-4376-A066-2A32D752A2FF}</UniqueIdentifier>
+      <Extensions>cpp;c;cc;cxx;c++;cppm;ixx;def;odl;idl;hpj;bat;asm;asmx</Extensions>
+    </Filter>
+    <Filter Include="头文件">
+      <UniqueIdentifier>{93995380-89BD-4b04-88EB-625FBE52EBFB}</UniqueIdentifier>
+      <Extensions>h;hh;hpp;hxx;h++;hm;inl;inc;ipp;xsd</Extensions>
+    </Filter>
+    <Filter Include="资源文件">
+      <UniqueIdentifier>{67DA6AB6-F800-4c08-8B7A-83BB121AAD01}</UniqueIdentifier>
+      <Extensions>rc;ico;cur;bmp;dlg;rc2;rct;bin;rgs;gif;jpg;jpeg;jpe;resx;tiff;tif;png;wav;mfcribbon-ms</Extensions>
+    </Filter>
+    <Filter Include="头文件\ClientObj">
+      <UniqueIdentifier>{7131a0a0-ac1a-485c-967e-ea94260a18b6}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="头文件\ListenObj">
+      <UniqueIdentifier>{53da94b7-7cb2-470d-9b69-5cafe49b4258}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="源文件\ClientObj">
+      <UniqueIdentifier>{ab197146-653c-49fd-ae79-ab528a9fd774}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="源文件\ListenObj">
+      <UniqueIdentifier>{10ce4a8b-7daf-422b-896e-83c238073d34}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="头文件\pub">
+      <UniqueIdentifier>{ace8edcc-962f-46f9-acac-0188fbf345d7}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="源文件\pub">
+      <UniqueIdentifier>{a858bb9a-3db8-432a-a492-9c1c4cac0888}</UniqueIdentifier>
+    </Filter>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="main.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="AcceptOverlapped.cpp">
+      <Filter>源文件\ListenObj</Filter>
+    </ClCompile>
+    <ClCompile Include="AcceptSocket.cpp">
+      <Filter>源文件\ListenObj</Filter>
+    </ClCompile>
+    <ClCompile Include="ListenSession.cpp">
+      <Filter>源文件\ListenObj</Filter>
+    </ClCompile>
+    <ClCompile Include="ClientSession.cpp">
+      <Filter>源文件\ClientObj</Filter>
+    </ClCompile>
+    <ClCompile Include="RWOverlapped.cpp">
+      <Filter>源文件\ClientObj</Filter>
+    </ClCompile>
+    <ClCompile Include="StreamSocket.cpp">
+      <Filter>源文件\ClientObj</Filter>
+    </ClCompile>
+    <ClCompile Include="AsyncSocketIOSession.cpp">
+      <Filter>源文件\pub</Filter>
+    </ClCompile>
+    <ClCompile Include="IAsyncIOSession.cpp">
+      <Filter>源文件\pub</Filter>
+    </ClCompile>
+    <ClCompile Include="IOContext.cpp">
+      <Filter>源文件\pub</Filter>
+    </ClCompile>
+    <ClCompile Include="MTCP.cpp">
+      <Filter>源文件\pub</Filter>
+    </ClCompile>
+    <ClCompile Include="NetServer.cpp">
+      <Filter>源文件\pub</Filter>
+    </ClCompile>
+    <ClCompile Include="OrderedMemoryPool.cpp">
+      <Filter>源文件\pub</Filter>
+    </ClCompile>
+    <ClCompile Include="Overlapped.cpp">
+      <Filter>源文件\pub</Filter>
+    </ClCompile>
+    <ClCompile Include="pch.cpp">
+      <Filter>源文件\pub</Filter>
+    </ClCompile>
+    <ClCompile Include="SocketCompletionKey.cpp">
+      <Filter>源文件\pub</Filter>
+    </ClCompile>
+    <ClCompile Include="Task.cpp">
+      <Filter>源文件\pub</Filter>
+    </ClCompile>
+    <ClCompile Include="TCPSerIOCP.cpp">
+      <Filter>源文件\pub</Filter>
+    </ClCompile>
+    <ClCompile Include="TCPServer.cpp">
+      <Filter>源文件\pub</Filter>
+    </ClCompile>
+    <ClCompile Include="TCPSocket.cpp">
+      <Filter>源文件\pub</Filter>
+    </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="AcceptOverlapped.h">
+      <Filter>头文件\ListenObj</Filter>
+    </ClInclude>
+    <ClInclude Include="AcceptSocket.h">
+      <Filter>头文件\ListenObj</Filter>
+    </ClInclude>
+    <ClInclude Include="ListenSession.h">
+      <Filter>头文件\ListenObj</Filter>
+    </ClInclude>
+    <ClInclude Include="ClientSession.h">
+      <Filter>头文件\ClientObj</Filter>
+    </ClInclude>
+    <ClInclude Include="RWOverlapped.h">
+      <Filter>头文件\ClientObj</Filter>
+    </ClInclude>
+    <ClInclude Include="StreamSocket.h">
+      <Filter>头文件\ClientObj</Filter>
+    </ClInclude>
+    <ClInclude Include="AsyncSocketIOSession.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="标头.h">
+      <Filter>头文件\pub</Filter>
+    </ClInclude>
+    <ClInclude Include="TCPSocket.h">
+      <Filter>头文件\pub</Filter>
+    </ClInclude>
+    <ClInclude Include="TCPServer.h">
+      <Filter>头文件\pub</Filter>
+    </ClInclude>
+    <ClInclude Include="TCPSerIOCP.h">
+      <Filter>头文件\pub</Filter>
+    </ClInclude>
+    <ClInclude Include="Task.h">
+      <Filter>头文件\pub</Filter>
+    </ClInclude>
+    <ClInclude Include="SocketCompletionKey.h">
+      <Filter>头文件\pub</Filter>
+    </ClInclude>
+    <ClInclude Include="pch.h">
+      <Filter>头文件\pub</Filter>
+    </ClInclude>
+    <ClInclude Include="Overlapped.h">
+      <Filter>头文件\pub</Filter>
+    </ClInclude>
+    <ClInclude Include="OrderedMemoryPool.h">
+      <Filter>头文件\pub</Filter>
+    </ClInclude>
+    <ClInclude Include="NetServer.h">
+      <Filter>头文件\pub</Filter>
+    </ClInclude>
+    <ClInclude Include="MTCP.h">
+      <Filter>头文件\pub</Filter>
+    </ClInclude>
+    <ClInclude Include="IOContext.h">
+      <Filter>头文件\pub</Filter>
+    </ClInclude>
+    <ClInclude Include="IAsyncIOSession.h">
+      <Filter>头文件\pub</Filter>
+    </ClInclude>
+    <ClInclude Include="AsyncIOSession.h">
+      <Filter>头文件\pub</Filter>
+    </ClInclude>
+  </ItemGroup>
+</Project>
