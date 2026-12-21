@@ -3,7 +3,6 @@
 #include <functional>
 #include <tuple>
 #include <xutility>
-#include "MTCP.h"
 //任务需要返回结果
 template<typename MResult = void>
 class Task
@@ -37,15 +36,15 @@ public:
 
 	class Test {
 	public:
-		std::string ToString() { LOGSOUT("Test\n"); }
+		std::string ToString() { Global::g_logger.Write("Test\n"); }
 	};
 
 public:
 	static void test1(std::string str1, std::string str2) {
-		LOGSOUT(std::format("test1 :{},{}", str1, str2).c_str());
+		Global::g_logger.Write(std::format("test1 :{},{}", str1, str2));
 	}
 	static void main() {
-		Task tsk1([]() { LOGSOUT("lambda conexpr1"); });
+		Task tsk1([]() { Global::g_logger.Write("lambda conexpr1"); });
 		Task tsk2([](int a, int b) {return a + b; }, 1,2);
 		Task tsk3(&Task::test1, "hello", "world");
 

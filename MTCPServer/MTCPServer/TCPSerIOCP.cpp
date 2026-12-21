@@ -1,6 +1,6 @@
 ﻿#include "pch.h"
 #include "TCPSerIOCP.h"
-#include "ListenSession.h"
+#include "AcceptorSession.h"
 
 TCPSerIOCP::TCPSerIOCP()
 {
@@ -38,45 +38,75 @@ TCPSerIOCP::~TCPSerIOCP()
 
 bool TCPSerIOCP::Configure()
 {
-	//读取配置文件config.ini，设置服务器参数等
-	std::ifstream configFile("config.ini");
+	// 解析配置文件,没有则生成默认json
+	json config_json{
+		{"ip", "0.0.0.0"},
+		{"port", 8080},
+		{"maxConnections", 50000},
+		{"iocp_worker_threads", 2 }
+	};
+	//读取配置文件config.json，设置服务器参数等
+	std::ifstream configFile("config.json");
 	if (!configFile.is_open()) {
-		std::cerr << "无法打开配置文件 config.ini" << std::endl;
-		return false;
+		//根据默认的config_json生成配置文件config.json
+		std::ofstream outFile("config.json");
+		outFile << config_json.dump(4);
+		outFile.close();
+		return true;
 	}
-	// 解析配置文件
+	//读取配置文件内容,解析json
+	configFile >> config_json;
 	//模拟解析到结果
-	ip_ = "0,0,0,0";
-	port_ = 8080;
-	maxConnections_ = 50000;
-	return false;
+	config_.ip_ = config_json["ip"];
+	config_.port_ = config_json["port"];
+	config_.maxConnections_ = config_json["maxConnections"];
+	config_.iocp_worker_threads_ = config_json["iocp_worker_threads"];
+	return true;
 }
 
 bool TCPSerIOCP::Init()
 {
-	//1 winsock库初始化, 2地址绑定，内存准备等，完成端口和工作线程准备
+	if (!Configure()) {
+		throw std::logic_error("Configure");
+		return false;
+	}
 	//1 winsock库初始化
 	if (!InitWinSock()) {
 		throw std::logic_error("InitWinSock");
 		return false;
 	}
 	//启动空的iocontext
-	if (!ioctx_.Init()) {
+	if (!ioctx_.Init(config_)) {
 		std::string log{ "Failed to start IOContext" };
 		throw std::logic_error("ioctx_.Init()");
 		return false;
 	}
 	//创建监听器对象指针并初始化启动监听
-	listenSession_ = std::make_unique<ListenSession>();
+	auto acceptorSession = std::make_shared<AcceptorSession>();
+	auto socket_ptr = acceptorSession->GetSocketHandle().lock();
+	auto* listen_socket = dynamic_cast<ListenSocket*>(socket_ptr.get());
+	if (listen_socket) {
+		listen_socket->SetPort(config_.port_);
+		listen_socket->SetLocalAddrDesc(config_.ip_);
+	}
+	//新值覆盖旧值
+	auto acceptor_session_id = Global::iocpSer->GetIOContext().AcquireSessionId();
+	auto [it, inserted] = acceptorSessionMap_.insert_or_assign(acceptor_session_id, acceptorSession);
 	//监听会话附着到ioctx;
-	ioctx_.attachHandle((HANDLE)listenSession_->GetNativeSocket(), listenSession_);
+	ioctx_.attachHandle((HANDLE)listen_socket->GetNativeSocket(), acceptorSession);
 	return true;
 }
 
 bool TCPSerIOCP::Start()
 {
-	//1 开始监听,投递接收任务
-	listenSession_->Start();
+	//1 开启所有接收器会话,最开始只有接收器会话对象,没有客户端会话对象,客户端会话对象由接收器创建
+	for(auto & pair : acceptorSessionMap_) {
+		auto *acceptor_session = dynamic_cast<AcceptorSession*>(pair.second.get());
+		if (acceptor_session) {
+			acceptor_session->Start();
+		}
+	}
+	Global::g_logger.Write("所有接收器已启动");
 	return true;
 }
 

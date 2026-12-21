@@ -1,62 +1,57 @@
 ﻿#include "pch.h"
 #include "ClientSession.h"
-#include "TCPServer.h"
-#include "ListenSession.h"
-#include "StreamSocket.h"
+#include "AcceptorSession.h"
+#include "ClientSocket.h"
 #include <format>
-#include "RWOverlapped.h"
+#include "ClientOverlapped.h"
 
 void ClientSession::DoHeartBeat()
 {
-	HANDLE WaitableTimer = CreateWaitableTimer(NULL, FALSE, NULL);
-    if (WaitableTimer == NULL) {
-        std::string log(std::format("CreateWaitableTimer failed with error: {}", GetLastError()));
-        return;
-	}
-	//定时器立即启动，每个30秒触发一次
-    LARGE_INTEGER dueTime;
-    dueTime.QuadPart = -300000000LL; // 30秒的间隔,负值表示立即启动
-    if (!SetWaitableTimer(WaitableTimer, &dueTime, 30000, NULL, NULL, FALSE)) {
-        std::string log(std::format("SetWaitableTimer failed with error: {}", GetLastError()));
-        CloseHandle(WaitableTimer);
-        return;
-    }
-    while (true) {
-        DWORD waitResult = WaitForSingleObject(WaitableTimer, INFINITE);
-        if (waitResult == WAIT_OBJECT_0) {
-            // 定时器触发，执行心跳逻辑
-			StreamSocket *streamSockHandle = dynamic_cast<StreamSocket*>(socketHandle_.get());
-            std::string log{ Global::format_now_format()};
-			log += std::format("心跳检测客户端[{}]", streamSockHandle->RemoteAddrDesc());
-            LOGSOUT(log.c_str());
+	std::unique_lock<std::mutex> lk(heartbeatMtx_);
+	while (IsActive()) {
+		// 最多等待30秒；Stop() 置Closing后notify_all会立即唤醒
+		const bool stopped = heartbeatCv_.wait_for(lk, std::chrono::seconds(30),
+			[this] { return !IsActive(); });
+		if (stopped) {
+			break;
+		}
+
+		// 超时(30秒)未收到停止通知：执行心跳逻辑
+		if (socketHandle_) {
+			std::string log{ Global::format_now_format() };
+			log += std::format("心跳检测客户端[{}]", socketHandle_->RemoteAddrDesc());
+			Global::g_logger.Write(log);
+            //LOGSOUT(log.c_str());
         } else {
             std::string log(std::format("WaitForSingleObject failed with error: {}", GetLastError()));
-            LOGSOUT(log.c_str());
-			break;
+            Global::g_logger.Write(log);
+            //LOGSOUT(log.c_str());
+			continue;
         }
     }
 }
 
-ClientSession::ClientSession(SOCKET s, std::shared_ptr<ListenSession> listenner) : AsyncSocketIOSession()
+ClientSession::ClientSession(SOCKET s, std::shared_ptr<AcceptorSession> listenner) : AsyncSocketIOSession()
 	, listenner_(listenner)
 {
 	//主要初始化套接字信息
-	std::unique_ptr<TCPSocket> sock = std::make_unique<StreamSocket>(s);
-	SetSocketHandle(std::move(sock));
+	socketHandle_ = std::make_unique<ClientSocket>(s);
+	
 }
 
 ClientSession::~ClientSession()
 {
+	Stop();//先停止会话,再析构
 }
 
-//bool ClientSession::OnAcceptCompleted(ListenSession* listenSession, PeerOVERLAPPED* ol, DWORD bytesTransferred, TCPServer* parent)
+//bool ClientSession::OnAcceptCompleted(AcceptorSession* AcceptorSession, PeerOVERLAPPED* ol, DWORD bytesTransferred, TCPServer* parent)
 //{
 //    //剩下的是客户端会话
 //    if (!ol || ol->Socket() == INVALID_SOCKET) {
 //        std::string log("重叠结果无效或者重叠结果套接字无效");
 //        return false;
 //    }
-//    SOCKET listenS = listenSession->Socket();
+//    SOCKET listenS = AcceptorSession->Socket();
 //
 //    state_ = SessionState::CONNECTED;
 //    lastActivity_ = get_timestamp_ms();
@@ -90,7 +85,7 @@ ClientSession::~ClientSession()
 //    int local_len = sizeof(sockaddr_in);
 //    int remote_len = sizeof(sockaddr_in);
 //    //参数一是AcceptEx投递的输出缓冲区地址,这里存放首个数据和本地以及客户端地址.
-//    listenSession->GetAcceptExSockaddrs()(ol->wsaBuf.buf, 0,
+//    AcceptorSession->GetAcceptExSockaddrs()(ol->wsaBuf.buf, 0,
 //        sizeof(sockaddr_in) + 16,
 //        sizeof(sockaddr_in) + 16,
 //        reinterpret_cast<sockaddr**>(&local_addr),
@@ -119,29 +114,37 @@ ClientSession::~ClientSession()
 //    return true;
 //}
 
-bool ClientSession::OnReadCompleted(RWOverlapped* ol, DWORD bytesTransferred)
+bool ClientSession::OnReadCompleted(ClientOverlapped* ol, DWORD bytesTransferred)
 {
-	auto* streamSocket = dynamic_cast<StreamSocket*>(socketHandle_.get());
+	auto* client_socket = dynamic_cast<ClientSocket*>(socketHandle_.get());
 	{
 		//消费数据
 		ol->wsaBuf.len = bytesTransferred;//更新有效数据长度
 		std::string data(ol->wsaBuf.buf, ol->wsaBuf.len);
-		uint64_t seq = ol->data_.seq;
-		std::string log{ std::format("消费数据-<{},{}>", seq, std::string(ol->wsaBuf.buf, ol->wsaBuf.len)) };
-		Global::printConsole(log);
-		//回收重叠结构到内存池
-		streamSocket->memPoolRead_->ReleaseOverlapped(ol);
+		std::string log{ std::format("[Recv][会话:{}][序号{}][内存池槽位{}]内容:<{}>,字节数: {}, 客户端[{}]", sessionId_, 
+			ol->data_.seq, ol->data_.poolIdx, std::string(ol->wsaBuf.buf, ol->wsaBuf.len), bytesTransferred, client_socket->RemoteAddrDesc()) };
+		Global::g_logger.Write(log);
+		//内存池有新数据,通知解包线程解包,解包线程会将数据放入消息队列,由业务线程处理
+		client_socket->memPoolRead_->ReleaseOverlapped(ol);//包处理程序还没开发,先当作以消费掉了,释放内存池槽位,避免内存池满了无法投递IO
 	}
-	streamSocket->PostRead();
+	if (IsActive()) {
+		client_socket->PostRead();
+	}
+
 	return true;
 }
 
-bool ClientSession::OnWriteCompleted(RWOverlapped* ol, DWORD bytesTransferred)
+bool ClientSession::OnWriteCompleted(ClientOverlapped* ol, DWORD bytesTransferred)
 {
-	auto* streamSocket = dynamic_cast<StreamSocket*>(socketHandle_.get());
-	streamSocket->memPoolWrite_->ReleaseOverlapped(ol);
-	std::string log(std::format("发送数据完成,字节数: {}, 客户端[{}]", bytesTransferred, streamSocket->RemoteAddrDesc()));
-	streamSocket->PostWrite();
+	auto* client_socket = dynamic_cast<ClientSocket*>(socketHandle_.get());
+	client_socket->memPoolWrite_->ReleaseOverlapped(ol);
+	std::string log(std::format("[Send][会话:{}][序号{}][内存池槽位{}]内容:<{}>,字节数: {}, 客户端[{}]", sessionId_, 
+		ol->data_.seq, ol->data_.poolIdx, std::string(ol->wsaBuf.buf, ol->wsaBuf.len), bytesTransferred, client_socket->RemoteAddrDesc()));
+	Global::g_logger.Write(log);
+
+	if (IsActive()) {
+		client_socket->PostWrite();
+	}
 	return true;
 }
 //首次投递2个,当完成一个再次投递两个,一次类推,投递次数总是完成的2倍
@@ -149,7 +152,7 @@ bool ClientSession::PostRead(size_t count)
 {
     for (size_t i = 0; i < count; i++)
     {
-		auto* socket_handle = static_cast<StreamSocket*>(socketHandle_.get());
+		auto* socket_handle = static_cast<ClientSocket*>(socketHandle_.get());
 		if (socket_handle) {
 			socket_handle->PostRead();
 		}
@@ -179,7 +182,7 @@ bool ClientSession::PostWrite(size_t count)
 	for (size_t i = 0; i < count; i++)
 	{
 #ifdef USE_ASYNC_WRITE
-		auto* socket_handle = static_cast<StreamSocket*>(socketHandle_.get());
+		auto* socket_handle = static_cast<ClientSocket*>(socketHandle_.get());
 		if (socket_handle) {
 			socket_handle->PostWrite();
 		}
@@ -204,21 +207,40 @@ void ClientSession::Start()
 {
 	//客户端主动断开检测必须依赖异步读操作
 	PostRead(10);
-	state_ = SessionState::Active;
-	lastActivity_ = get_timestamp_ms();
+	//先置为Active再启动心跳线程，避免心跳线程看到初始的Closed状态而直接退出
+	SetSessionState(SessionState::Active);
+	heartbeatThread_ = std::thread(&ClientSession::DoHeartBeat, this);
+	lastActivity_ = Global::get_timestamp_ms();
 	std::string log{ "新连接会话已就绪,可以投递读写" };
 }
 
-bool ClientSession::IsActive() const
+bool ClientSession::Stop()
 {
-	return state_ == SessionState::Active;
+	//1 进入待关闭状态,不再投递IO,心跳线程也该停止.
+	if (!IsActive()) return true;
+	{
+		//持锁修改状态并通知，避免心跳线程在检查谓词与进入等待之间丢失唤醒
+		std::lock_guard<std::mutex> lk(heartbeatMtx_);
+		SetSessionState(SessionState::Closing);//此状态无法投递IO，心跳线程也该停止.
+		heartbeatCv_.notify_all();
+	}
+	//2 等待心跳线程退出,未结束任务计数要为0
+	if (heartbeatThread_.joinable()) {
+		heartbeatThread_.join();
+	}
+	// 3 关闭套接字,组织投递IO
+	socketHandle_->CloseSocket();
+	// 4 更新状态为已关闭
+	SetSessionState(SessionState::Closed);
+	return true;
 }
+
 
 //void ClientSession::OnIOCompleted(DWORD bytesTransferred, OVERLAPPED* ol, DWORD err)
 //{
 //#if 0
 //	if (err && err != ERROR_NETNAME_DELETED) {
-//		std::string log = std::format("ListenSession::OnIOCompleted error: {}", err);
+//		std::string log = std::format("AcceptorSession::OnIOCompleted error: {}", err);
 //		return;
 //	}
 //	//CONTAINING_RECORD宏的第一个参数是指向OVERLAPPED结构体的指针，
@@ -238,13 +260,13 @@ bool ClientSession::IsActive() const
 //	break;
 //	case Overlapped::OpType::Read:
 //	{
-//		auto* rwOl = dynamic_cast<RWOverlapped*>(pOl);
+//		auto* rwOl = dynamic_cast<ClientOverlapped*>(pOl);
 //		OnReadCompleted(rwOl, bytesTransferred);
 //	}
 //		break;
 //	case Overlapped::OpType::Write:
 //	{
-//		auto* rwOl = dynamic_cast<RWOverlapped*>(pOl);
+//		auto* rwOl = dynamic_cast<ClientOverlapped*>(pOl);
 //		OnWriteCompleted(rwOl, bytesTransferred);
 //	}
 //		break;
@@ -255,49 +277,79 @@ bool ClientSession::IsActive() const
 //#endif
 //}
 
-bool ClientSession::DealIOCompleted(DWORD bytesTransferred, Overlapped* pOl, DWORD err)
+bool ClientSession::DealIOCompleted(DWORD bytesTransferred, SocketOverlapped* pOl, DWORD err)
 {
-	auto* streamSocket = dynamic_cast<StreamSocket*>(socketHandle_.get());
-	//异常断开或其它错误都断开连接
-	if (err || bytesTransferred == 0) {//客户端主动断开
-		SessionState Old = Active, New = Closed;
-		//如果是旧值(Active)就修改为Closed，否则不修改,这里保证只有激活状态会被删除，只在1个线程执行删除本客户端
-		if (state_.compare_exchange_strong(Old, New)) {
-			if (auto listener = listenner_.lock()) {
-				listener->RemoveClient(sessionId_);//让监听会话删除自己,自己永远不要删除自己
-			}
-		}
-		std::string log(std::format("客户端[{}]已断开连接", streamSocket->RemoteAddrDesc()));
-		//客户端已经断开，内存池已经准备销毁了，是否归还重叠机构到内存池已经没有意义了，直接返回就行了
-		return true;
+	//IO失败(连接级错误或被取消)视为客户端会话失效，交由会话按错误码清理
+	if (err) {
+		return OnSessionInvalid(bytesTransferred, pOl, err);
 	}
-	if (!IsActive()) {
-		std::string errMsg{ "状态不对" };
+	auto* rwOl = dynamic_cast<ClientOverlapped*>(pOl);
+	//客户端正常关闭
+	if (bytesTransferred == 0) {//客户端正常关闭.
+		return OnSessionInvalid(bytesTransferred, pOl, 0);
+	}
+	if (nullptr == rwOl) {//无法定位重叠结构,错误包忽略
+		Global::g_logger.Write("ClientSession::DealIOCompleted error:无法转换为ClientOverlapped类型,无法定位重叠结构,无法处理IO完成事件,忽略");
 		return false;
 	}
 
-	//IO数据正常完成，处理结果.
+	//IO正常完成
 	switch (pOl->data_.op_)
 	{
-	case Overlapped::OpType::Accept:
+	case SocketOverlapped::OpType::Read:
 	{
-		std::string errMsg{ "客户端会话不应该收到Accept完成事件" };
-	}
-	break;
-	case Overlapped::OpType::Read:
-	{
-		auto* rwOl = dynamic_cast<RWOverlapped*>(pOl);
 		return OnReadCompleted(rwOl, bytesTransferred);
 	}
 	break;
-	case Overlapped::OpType::Write:
+	case SocketOverlapped::OpType::Write:
 	{
-		auto* rwOl = dynamic_cast<RWOverlapped*>(pOl);
+
 		return OnWriteCompleted(rwOl, bytesTransferred);
 	}
 	break;
 	default:
+		Global::g_logger.Write("ClientSession::DealIOCompleted error:未知的IO完成类型,无法处理IO完成事件,忽略");
 		break;
 	}
 	return false;
+}
+
+bool ClientSession::OnSessionInvalid(DWORD bytesTransferred, SocketOverlapped* pOl, DWORD err)
+{
+	do
+	{
+		if (err == 9999) {
+			Global::g_logger.Write(std::format("客户端[{}]因接收会话无效而断开连接", socketHandle_->RemoteAddrDesc()));
+		}
+		else if (err == 0) {
+			Global::g_logger.Write(std::format("客户端[{}]正常断开连接", socketHandle_->RemoteAddrDesc()));
+		}
+		else {
+			Global::g_logger.Write(std::format("客户端[{}]因错误码{}而断开连接", socketHandle_->RemoteAddrDesc(), err));
+		}
+		//1 停止自己任务
+		if (!Stop()) break;
+		//1.2回收Overlapped
+		if(!socketHandle_->CleanSocket(pOl)) break;
+
+		//取消IO后，overlapped会标记为无效，实时查看是否所有的在途IO都被取消了,才能移除客户端，否则IOCP映射中的
+		//客户端会话会被提前取消，导致无法执行客户端的0字节错误处理。
+		if (socketHandle_->memPoolRead_->Empty() && socketHandle_->memPoolWrite_->Empty()) {
+			//2 所有挂起的IO取消后,才让监听会话移除当前客户端会话,否则当前客户端会话的重叠机构会提前清除,无法处理后续的0字节错误处理
+			if (auto listener = listenner_.lock()) {
+				listener->RemoveClient(sessionId_);
+			}
+			//3 通知io上下文移除当前会话
+			Global::iocpSer->GetIOContext().RemoveSession(this);
+		}
+
+		return true;
+	} while (true);
+
+	return false;
+}
+
+SOCKET ClientSession::GetNativeSocket()
+{
+	return socketHandle_->GetNativeSocket();
 }

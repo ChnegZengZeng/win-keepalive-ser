@@ -1,32 +1,29 @@
 ﻿#include "pch.h"
 #include "IOContext.h"
-#include "Overlapped.h"
 
 IOContext::IOContext() :iocp_(nullptr)
 , running_(false)
 {
-	SYSTEM_INFO sysInfo;
-	GetSystemInfo(&sysInfo);
-	workerCount_ = sysInfo.dwNumberOfProcessors;
 }
 
 IOContext::~IOContext()
 {
 	onDestroy();
 }
-bool IOContext::Init(size_t workerCount)
+bool IOContext::Init(Config& config)
 {
 	if (running_.load()) return true;
-	workerCount_ = workerCount;
 
+	workerCount_ = config.iocp_worker_threads_;
+	//接收器会话和客户端会话的ID池
+	sessionIdPool_ = std::make_unique<IDPool>(config.maxConnections_ + config.maxPortCnt);
 	iocp_ = CreateIoCompletionPort(INVALID_HANDLE_VALUE, NULL, 0, 0);
 	if (iocp_ == NULL)
 	{
 		std::string errMsg = std::format("CreateIoCompletionPort failed: {}", ::GetLastError());
 		throw std::logic_error("CreateIoCompletionPort");
-		return false;
 	}
-	if (workerCount == 0)
+	if (workerCount_ == 0)
 	{
 		SYSTEM_INFO sysInfo;
 		GetSystemInfo(&sysInfo);
@@ -73,10 +70,7 @@ void IOContext::onDestroy()
 	}
 
 	// 清理 session map
-	{
-		std::lock_guard<std::mutex> lg(map_mtx_);
-		session_map_.clear();
-	}
+	session_map_.clear();
 }
 
 void IOContext::post(Handler handler)
@@ -90,24 +84,22 @@ void IOContext::post(Handler handler)
 	PostQueuedCompletionStatus(iocp_, 0, 0, nullptr);
 }
 
-bool IOContext::attachHandle(HANDLE handle, std::weak_ptr<IAsyncIOSession> asyncSession)
+bool IOContext::attachHandle(HANDLE handle, std::weak_ptr<IAsyncIOSession> session)
 {
 	if (!running_ || !iocp_) return false;
-	auto session = asyncSession.lock();
-	if (!session) return false;
 	if (handle == INVALID_HANDLE_VALUE) return false;
-	ULONG_PTR key = reinterpret_cast<ULONG_PTR>(session.get());
-	//套接字类型何以判定会话类型
-	HANDLE h = CreateIoCompletionPort(handle, iocp_, key, 0);
+	auto session_ptr = session.lock();
+	if (!session_ptr) return false;//对象不存在,无法拿到新的共享指针
+
+	auto session_id = session_ptr->GetSessionId();
+	//附加信息是一个会话的裸指针
+	HANDLE h = CreateIoCompletionPort(handle, iocp_, session_id, 0);
 	if (!h) {
 		std::cerr << "CreateIoCompletionPort(socket) failed: " << GetLastError() << std::endl;
 		throw std::logic_error("CreateIoCompletionPort(handle, iocp_, key, 0)");
 		return false;
 	}
-	{
-		std::lock_guard<std::mutex> lg(map_mtx_);
-		session_map_[key] = session;
-	}
+	session_map_[session_id] = session;
 	return true;
 }
 
@@ -128,72 +120,88 @@ void IOContext::worker_loop()
 		ULONG_PTR key = 0;
 		LPOVERLAPPED ov = nullptr;
 		BOOL ok = GetQueuedCompletionStatus(iocp_, &bytes, &key, &ov, INFINITE);
-		DWORD err = ok ? 0 : WSAGetLastError();
-		// 优先处理任务队列中的用户任务,这样可以避免在高负载时IO事件过多导致用户任务长时间得不到处理
-		process_task_queue_once();
+		DWORD err = ok ? 0 : GetLastError();
 
+		//总开关
 		if (!running_) break;
-		// key==0 且 ov==nullptr 表示一个空唤醒（可能用于唤醒线程执行任务）
-		if (key == 0 && ov == nullptr) {
-			// 仅用于唤醒以处理 task_queue_
-			continue;
+		if (!ok) {//IO失败
+			if (ov != nullptr)
+			{//可以定位到重叠结构,继续传递,由具体会话根据错误码处理.
+				Global::g_logger.Write(std::format("GetQueuedCompletionStatus failed transmit: err:{}, key:{}, bytes:{}, running:{}",
+					err, key, bytes, running_.load()));
+			}
+			else {//没有取到完成包,根据错误码立即处理.
+				Global::g_logger.Write(std::format(
+					"GetQueuedCompletionStatus failed no-packet, err: {}, exit worker", err));
+				break;
+			}
 		}
 
+		if (ok && ov ==nullptr) {
+			Global::g_logger.Write("空唤醒,退出工作线程");
+			break;
+		}
 		// 找到对应会话并派发
 		std::shared_ptr<IAsyncIOSession> sess;
+		uint64_t session_id = key;
 		{
-			std::lock_guard<std::mutex> lg(map_mtx_);
-			auto it = session_map_.find(key);
+			std::lock_guard<std::mutex> lg(session_map_mtx_);
+
+			auto it = session_map_.find(session_id);
 			if (it != session_map_.end()) {
 				sess = it->second.lock();
-				if (!sess) {
-					// 会话已经被销毁：移除映射
+				if (sess) {
+					//此处ov肯定不为nullptr,但是可能由失败的IO操作需要具体会话根据err继续处理，成功的IO也可能存在0字节情况。
+					try {
+						if (!sess->OnIOCompleted(bytes, ov, err)) {
+							Global::g_logger.Write(std::format("Session OnIOCompleted failed: session_id: {}", session_id));
+						}
+					}
+					catch (const std::exception& ex) {
+	#ifdef _DEBUG
+						std::cerr << "Session OnIOCompleted exception: " << ex.what() << std::endl;
+	#endif
+					}
+					catch (...) {
+	#ifdef _DEBUG
+						std::cerr << "Session OnIOCompleted unknown exception" << std::endl;
+	#endif
+					}
+				}
+				else {
+					Global::g_logger.Write(std::format("会话:{}已经不存在,清除引用", session_id));
 					session_map_.erase(it);
 				}
 			}
+
 		}
-		if (sess) {
-			// 调用会话的完成回调（用户需在此处理 overlapped 和错误）
-			try {
-				sess->OnIOCompleted(bytes, ov, err);
-			}
-			catch (const std::exception& ex) {
-#ifdef _DEBUG
-				std::cerr << "Session OnIOCompleted exception: " << ex.what() << std::endl;
-#endif
-			}
-			catch (...) {
-#ifdef _DEBUG
-				std::cerr << "Session OnIOCompleted unknown exception" << std::endl;
-#endif
-			}
-		}
-		else {
-			// 未找到会话：可能会话已析构，若 ov 不空需要用户侧处理/释放
-			// 如果 ov 不为空且由用户分配，用户需保证能在此情况下安全释放；此处无法处理。
-		}
+
 	}
 }
 
-void IOContext::process_task_queue_once()
+void IOContext::RemoveSession(IAsyncIOSession* session)
 {
-	//暂时不处理用户任务，先专注IO事件的处理，后续再完善用户任务的调度机制
-#if 0
-	IOContext::Handler h;
-	{
-		std::lock_guard<std::mutex> lg(queue_mtx_);
-		if (!task_queue_.empty()) {
-			h = std::move(task_queue_.front());
-			task_queue_.pop_front();
+	session_map_.erase((ULONG_PTR)session);
+	//套接字关闭,会话中套接字和IOCP句柄的关联由内核自动取消.
+}
+
+uint64_t IOContext::AcquireSessionId()
+{
+	if(sessionIdPool_) {
+		auto id = sessionIdPool_->acquire();
+		if (!id.has_value()) {
+			throw std::runtime_error("No available session ID");
 		}
+		return id.value();
 	}
-	if (h) {
-		try { h(); }
-		catch (...) {
-#ifdef _DEBUG
-			std::cerr << "IOContext task exception\n";
-#endif
-		}
+	return false;
+}
+
+bool IOContext::ReleaseSessionId(uint64_t id)
+{
+	if (sessionIdPool_) {
+		sessionIdPool_->release(id);
+		return true;
 	}
-#endif
+	return false;
 }

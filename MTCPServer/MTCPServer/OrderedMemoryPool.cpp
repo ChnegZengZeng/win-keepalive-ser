@@ -1,7 +1,7 @@
 ﻿#include "pch.h"
 #include "OrderedMemoryPool.h"
-#include "AcceptOverlapped.h"
-#include "RWOverlapped.h"
+#include "AcceptorOverlapped.h"
+#include "ClientOverlapped.h"
 
 OrderedMemoryPool::OrderedMemoryPool(OpType op)
     : op_(op)
@@ -11,7 +11,7 @@ OrderedMemoryPool::OrderedMemoryPool(OpType op)
     int blockSize = 0;
     switch (op_)
     {
-    case Overlapped::OpType::Accept:
+    case SocketOverlapped::OpType::Accept:
 	{
 		cacheName_ = "Accept";
 		blockSize = MEMORY_ACCEPT_SIZE;
@@ -19,7 +19,7 @@ OrderedMemoryPool::OrderedMemoryPool(OpType op)
 		for (int i = 0; i < blockSize; ++i)
 		{
 			//此处应该按照类型构造
-			auto& blockOl = freeBlocks_.emplace_back(std::make_unique<AcceptOverlapped>());
+			auto& blockOl = freeBlocks_.emplace_back(std::make_unique<AcceptorOverlapped>());
 			blockOl->data_.op_ = op_;
 			blockOl->data_.IsFree = true;
 			blockOl->data_.owner = blockOl.get();
@@ -28,7 +28,7 @@ OrderedMemoryPool::OrderedMemoryPool(OpType op)
 		}
 		break;
 	}
-    case Overlapped::OpType::Read:
+    case SocketOverlapped::OpType::Read:
 	{
 		cacheName_ = "Read";
 		blockSize = MEMORY_READ_SIZE;
@@ -36,7 +36,7 @@ OrderedMemoryPool::OrderedMemoryPool(OpType op)
 		for (int i = 0; i < blockSize; ++i)
 		{
 			//此处应该按照类型构造
-			auto& blockOl = freeBlocks_.emplace_back(std::make_unique<RWOverlapped>(Overlapped::OpType::Read));
+			auto& blockOl = freeBlocks_.emplace_back(std::make_unique<ClientOverlapped>(SocketOverlapped::OpType::Read));
 			blockOl->data_.op_ = op_;
 			blockOl->data_.IsFree = true;
 			blockOl->data_.owner = blockOl.get();
@@ -45,7 +45,7 @@ OrderedMemoryPool::OrderedMemoryPool(OpType op)
 		}
 		break;
 	}
-    case Overlapped::OpType::Write:
+    case SocketOverlapped::OpType::Write:
 	{
 		cacheName_ = "Write";
 		blockSize = MEMORY_WRITE_SIZE;
@@ -53,7 +53,7 @@ OrderedMemoryPool::OrderedMemoryPool(OpType op)
 		for (int i = 0; i < blockSize; ++i)
 		{
 			//此处应该按照类型构造
-			auto& blockOl = freeBlocks_.emplace_back(std::make_unique<RWOverlapped>(Overlapped::OpType::Write));
+			auto& blockOl = freeBlocks_.emplace_back(std::make_unique<ClientOverlapped>(SocketOverlapped::OpType::Write));
 			blockOl->data_.op_ = op_;
 			blockOl->data_.IsFree = true;
 			blockOl->data_.owner = blockOl.get();
@@ -68,25 +68,25 @@ OrderedMemoryPool::OrderedMemoryPool(OpType op)
 }
 
 
-bool OrderedMemoryPool::IsValidOverlapped(OrderedMemoryPool& pool, Overlapped* ol)
+bool OrderedMemoryPool::IsValidOverlapped(OrderedMemoryPool& pool, SocketOverlapped* ol)
 {
 	if (ol == nullptr) return false;
 	if (ol->data_.op_ != pool.op_) return false;
 
     switch (pool.op_)
     {
-	case Overlapped::OpType::Accept:
+	case SocketOverlapped::OpType::Accept:
 	{
-		auto olAccept = dynamic_cast<AcceptOverlapped*>(ol);
+		auto olAccept = dynamic_cast<AcceptorOverlapped*>(ol);
 		if (olAccept != nullptr && olAccept->IsValid()) {
 			return true;
 		}
 	}
 	break;
-	case Overlapped::OpType::Read:
-	case Overlapped::OpType::Write:
+	case SocketOverlapped::OpType::Read:
+	case SocketOverlapped::OpType::Write:
     {
-		auto olRW = dynamic_cast<RWOverlapped*>(ol);
+		auto olRW = dynamic_cast<ClientOverlapped*>(ol);
         if (olRW != nullptr && olRW->IsValid()) {
 			return true;
 		}
@@ -97,7 +97,7 @@ bool OrderedMemoryPool::IsValidOverlapped(OrderedMemoryPool& pool, Overlapped* o
     return false;
 }
 
-Overlapped* OrderedMemoryPool::AllocOverlapped()
+SocketOverlapped* OrderedMemoryPool::AllocOverlapped()
 {
     std::lock_guard<std::mutex> lk(mutex_);
     if (freeBlocks_.empty()) return nullptr;
@@ -107,7 +107,7 @@ Overlapped* OrderedMemoryPool::AllocOverlapped()
     for (size_t i = 0; i < n; ++i)
     {
         size_t idx = (curIdx_ + i) % n;
-        Overlapped* p = freeBlocks_[idx].get();
+        SocketOverlapped* p = freeBlocks_[idx].get();
         if (p->data_.IsFree)
         {
             p->data_.IsFree = false;
@@ -116,17 +116,17 @@ Overlapped* OrderedMemoryPool::AllocOverlapped()
 			{
 				uint64_t seq = p->data_.seq;
 				std::string log{ std::format("申请缓存,类型<{}>-序号<{}>", cacheName_, seq) };
-				Global::printConsole(log);
+				Global::g_logger.Write(log);
 			}
             return p;
         }
     }
     // 池耗尽
-	Global::printConsole("内存池耗尽了");
+	Global::g_logger.Write("内存池耗尽了");
     return nullptr;
 }
 
-void OrderedMemoryPool::ReleaseOverlapped(Overlapped* pol)
+void OrderedMemoryPool::ReleaseOverlapped(SocketOverlapped* pol)
 {
 	if (pol == nullptr) return;
 	if (pol->data_.op_ != op_) return ;
@@ -137,7 +137,20 @@ void OrderedMemoryPool::ReleaseOverlapped(Overlapped* pol)
 		{
 			uint64_t seq = pol->data_.seq;
 			std::string log{ std::format("归还缓存,类型<{}>-序号<{}>", cacheName_, seq) };
-			Global::printConsole(log);
+			Global::g_logger.Write(log);
 		}
     }
+}
+
+bool OrderedMemoryPool::Empty() const
+{
+	std::lock_guard<std::mutex> memPoolLock(mutex_);
+	for (const auto& block : freeBlocks_)
+	{
+		if (!block->data_.IsFree)
+		{
+			return false; // 有未释放的块
+		}
+	}
+	return true; // 所有块都已释放
 }

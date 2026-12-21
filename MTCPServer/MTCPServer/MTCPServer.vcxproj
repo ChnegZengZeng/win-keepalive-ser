@@ -106,9 +106,10 @@
       <LanguageStandard_C>Default</LanguageStandard_C>
       <PrecompiledHeader>Use</PrecompiledHeader>
       <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
+      <AdditionalIncludeDirectories>E:\work\CompletionPorts\MTCPServer\MTCPServer\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
-      <SubSystem>Console</SubSystem>
+      <SubSystem>Windows</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
     </Link>
   </ItemDefinitionGroup>
@@ -123,55 +124,52 @@
       <LanguageStandard>stdcpp20</LanguageStandard>
     </ClCompile>
     <Link>
-      <SubSystem>Console</SubSystem>
+      <SubSystem>Windows</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
-    <ClCompile Include="AcceptOverlapped.cpp" />
+    <ClCompile Include="AcceptorOverlapped.cpp" />
     <ClCompile Include="ClientSession.cpp" />
+    <ClCompile Include="Config.cpp" />
     <ClCompile Include="IAsyncIOSession.cpp" />
     <ClCompile Include="IOContext.cpp" />
-    <ClCompile Include="ListenSession.cpp" />
-    <ClCompile Include="MTCP.cpp" />
+    <ClCompile Include="AcceptorSession.cpp" />
     <ClCompile Include="main.cpp" />
     <ClCompile Include="NetServer.cpp" />
     <ClCompile Include="OrderedMemoryPool.cpp" />
-    <ClCompile Include="Overlapped.cpp" />
+    <ClCompile Include="SocketOverlapped.cpp" />
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">Create</PrecompiledHeader>
     </ClCompile>
-    <ClCompile Include="RWOverlapped.cpp" />
+    <ClCompile Include="ClientOverlapped.cpp" />
     <ClCompile Include="AsyncSocketIOSession.cpp" />
-    <ClCompile Include="AcceptSocket.cpp" />
-    <ClCompile Include="SocketCompletionKey.cpp" />
-    <ClCompile Include="StreamSocket.cpp" />
+    <ClCompile Include="ListenSocket.cpp" />
+    <ClCompile Include="ClientSocket.cpp" />
     <ClCompile Include="Task.cpp" />
     <ClCompile Include="TCPSerIOCP.cpp" />
-    <ClCompile Include="TCPServer.cpp" />
     <ClCompile Include="TCPSocket.cpp" />
   </ItemGroup>
   <ItemGroup>
-    <ClInclude Include="AcceptOverlapped.h" />
+    <ClInclude Include="AcceptorOverlapped.h" />
     <ClInclude Include="AsyncSocketIOSession.h" />
     <ClInclude Include="ClientSession.h" />
+    <ClInclude Include="Config.h" />
+    <ClInclude Include="DateLogger.h" />
     <ClInclude Include="IAsyncIOSession.h" />
+    <ClInclude Include="IDPool.h" />
     <ClInclude Include="IOContext.h" />
-    <ClInclude Include="ListenSession.h" />
-    <ClInclude Include="MTCP.h" />
+    <ClInclude Include="AcceptorSession.h" />
     <ClInclude Include="NetServer.h" />
     <ClInclude Include="OrderedMemoryPool.h" />
-    <ClInclude Include="Overlapped.h" />
+    <ClInclude Include="SocketOverlapped.h" />
     <ClInclude Include="pch.h" />
-    <ClInclude Include="RWOverlapped.h" />
-    <ClInclude Include="AcceptSocket.h" />
-    <ClInclude Include="SocketCompletionKey.h" />
-    <ClInclude Include="StreamSocket.h" />
+    <ClInclude Include="ClientOverlapped.h" />
+    <ClInclude Include="ListenSocket.h" />
+    <ClInclude Include="ClientSocket.h" />
     <ClInclude Include="Task.h" />
     <ClInclude Include="TCPSerIOCP.h" />
-    <ClInclude Include="TCPServer.h" />
     <ClInclude Include="TCPSocket.h" />
-    <ClInclude Include="标头.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

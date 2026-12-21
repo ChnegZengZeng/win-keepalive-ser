@@ -1,8 +1,11 @@
 ﻿#pragma once
 #include "NetServer.h"
 #include "IOContext.h"
+#include "Config.h"
+#include "IDPool.h"
+#include "AsyncSocketIOSession.h"
 
-class ListenSession;
+class AcceptorSession;
 
 class TCPSerIOCP :
     public NetServer
@@ -23,6 +26,7 @@ public:
 
 	static std::unique_ptr<TCPSerIOCP> Create();
 	IOContext& GetIOContext();
+	const Config& GetConfig() const { return config_; }
 private:
 	//禁止拷贝和移动构造
 	TCPSerIOCP(const TCPSerIOCP&) = delete;
@@ -31,10 +35,7 @@ private:
 private:
 	IOContext ioctx_;
 	//持有一个监听会话对象指针
-	std::shared_ptr<ListenSession> listenSession_;
-
-	std::string ip_ = "0.0.0.0";
-	uint16_t port_ = 8080;
-	size_t maxConnections_ = 50000;
+	std::unordered_map<uint64_t, std::shared_ptr<AsyncSocketIOSession>> acceptorSessionMap_;
+	Config config_;
 };
 

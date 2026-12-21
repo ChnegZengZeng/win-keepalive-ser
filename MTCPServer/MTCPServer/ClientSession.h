@@ -1,41 +1,41 @@
 ﻿#pragma once
-#include"MTCP.h"
 #include "OrderedMemoryPool.h"
 #include "AsyncSocketIOSession.h"
-#include "RWOverlapped.h"
+#include "ClientOverlapped.h"
+#include "ClientSocket.h"
+#include <mutex>
+#include <condition_variable>
+#include <chrono>
 
-class ListenSession;
+class AcceptorSession;
 class ClientSession : public AsyncSocketIOSession, public std::enable_shared_from_this<ClientSession>
 {
-	//std::string remoteAddrDesc_;
 	void DoHeartBeat();
 public:
-	//std::unique_ptr<OrderedMemoryPool> memPoolRead_, memPoolWrite_;//关联的内存池
 
-	ClientSession(SOCKET s, std::shared_ptr<ListenSession> listenner);
+	ClientSession(SOCKET s, std::shared_ptr<AcceptorSession> listenner);
 	~ClientSession();
 
-	//bool OnAcceptCompleted(ListenSession* listenSession, PeerOVERLAPPED* ol, DWORD bytesTransferred, TCPServer* parent);
 	//回调函数
-	bool OnReadCompleted(RWOverlapped* ol, DWORD bytesTransferred);
-	bool OnWriteCompleted(RWOverlapped* ol, DWORD bytesTransferred);
+	bool OnReadCompleted(ClientOverlapped* ol, DWORD bytesTransferred);
+	bool OnWriteCompleted(ClientOverlapped* ol, DWORD bytesTransferred);
 
 	bool PostRead(size_t count);
 	bool PostWrite(size_t count);
-	//void SetRemoteAddr(std::string ip, std::string port);
-	//const std::string& RemoteAddrDesc() { return remoteAddrDesc_; }
+	std::weak_ptr<TCPSocket> GetSocketHandle()  override { return socketHandle_; }
+
 public:
 	// 通过 Session 继承
 	void Start() override;
-	bool IsActive() const override;
-
-	//// 通过 AsyncSocketIOSession 继承
-	//void OnIOCompleted(DWORD bytesTransferred, OVERLAPPED* ol, DWORD err) override;
-
+	bool Stop() override;
+	bool DealIOCompleted(DWORD bytesTransferred, SocketOverlapped* pOl, DWORD err) override;
+	bool OnSessionInvalid(DWORD bytesTransferred, SocketOverlapped* pOl, DWORD err) override;
+	SOCKET GetNativeSocket() override;
 private:
-	std::weak_ptr<ListenSession> listenner_;
-	// 通过 AsyncSocketIOSession 继承
-	bool DealIOCompleted(DWORD bytesTransferred, Overlapped* pOl, DWORD err) override;
-	//监听会话是观察者
+	std::weak_ptr<AcceptorSession> listenner_;
+	std::mutex heartbeatMtx_;                       // 保护心跳等待的互斥锁
+	std::condition_variable heartbeatCv_;           // 通知心跳线程退出
+	std::thread heartbeatThread_;
+	std::shared_ptr<ClientSocket> socketHandle_;//套接字对象
 };
 
